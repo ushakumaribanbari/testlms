@@ -566,12 +566,15 @@ def register():
 
 
 
+
 # ---------------- LOGIN ----------------
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+
     course_id = request.args.get("course_id")
-    
+
     if request.method == 'POST':
+
         course_id = request.form.get("course_id")
         email = request.form['email'].strip()
         password = request.form['password'].strip()
@@ -579,7 +582,11 @@ def login():
         conn = get_db()
         cursor = conn.cursor()
 
-        cursor.execute("SELECT * FROM users WHERE email=%s", (email,))
+        cursor.execute(
+            "SELECT * FROM users WHERE email=%s",
+            (email,)
+        )
+
         user = cursor.fetchone()
 
         cursor.close()
@@ -592,32 +599,31 @@ def login():
 
         if user and check_password_hash(user[3], password):
 
-            # ✅ FIXED (only this)
+            # Save user session
             session['user_id'] = user[0]
             session['user_name'] = user[1]
-            session['email'] = user[2]      # 👈 New line
+            session['email'] = user[2]
             session['role'] = user[4]
-            
+
             print("LOGIN USER:", user)
             print("SAVED SESSION ROLE:", repr(session.get("role")))
-
             print("LOGIN SUCCESS → ROLE:", session['role'])
 
-            if course_id:
-                return redirect(
-                    url_for('home', buy_course=course_id)
-                )
-            else:
-                return redirect(url_for('dashboard'))
+            # Redirect to Dashboard after successful login
+            return redirect(url_for('dashboard'))
 
-    return render_template('login.html')    
+        else:
+            flash("Invalid email or password.", "danger")
 
+    return render_template('login.html')
 
 
 
 
+# ---------------- DASHBOARD ----------------
 @app.route('/dashboard')
 def dashboard():
+
     if 'user_id' not in session:
         return redirect(url_for('login'))
 
@@ -627,66 +633,60 @@ def dashboard():
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
 
-    # User ke courses nikaalo
-    if role == "admin":
+    purchased_course_ids = []
 
+    if role == "admin":
         cursor.execute("""
-        SELECT *
-        FROM courses
-        ORDER BY id DESC
+            SELECT *
+            FROM courses
+            ORDER BY id DESC
         """)
+        courses = cursor.fetchall()
 
     elif role == "instructor":
-
         cursor.execute("""
-        SELECT *
-        FROM courses
-        WHERE instructor_id=%s
-        ORDER BY id DESC
+            SELECT *
+            FROM courses
+            WHERE instructor_id = %s
+            ORDER BY id DESC
         """, (user_id,))
+        courses = cursor.fetchall()
 
     else:
-# 05/12/2026
-        # cursor.execute("""
-        # SELECT c.*
-        # FROM courses c
-        # JOIN enrollments e
-        # ON c.id=e.course_id
-        # WHERE e.user_id=%s
-        # ORDER BY c.id DESC
-        # """, (user_id,))
-
+        # All available courses for students
         cursor.execute("""
-            SELECT DISTINCT c.*
-            FROM courses c
-            JOIN enrollments e
-                ON c.id = e.course_id
-            JOIN purchases p
-                ON p.course_id = c.id
-                AND p.user_id = e.user_id
-            WHERE e.user_id = %s
-              AND p.payment_status = 'success'
-              AND p.expiry_date >= NOW()
-            ORDER BY c.id DESC
+            SELECT *
+            FROM courses
+            ORDER BY id DESC
+        """)
+        courses = cursor.fetchall()
+
+        # Get only active and successfully purchased courses
+        cursor.execute("""
+            SELECT DISTINCT course_id
+            FROM purchases
+            WHERE user_id = %s
+              AND payment_status = 'success'
+              AND expiry_date >= NOW()
         """, (user_id,))
 
-    courses = cursor.fetchall()
+        purchased_rows = cursor.fetchall()
 
-    progress_percent = 0
+        purchased_course_ids = [
+            row['course_id'] for row in purchased_rows
+        ]
 
     cursor.close()
     conn.close()
 
-    print("CURRENT ROLE =", role)
-
     return render_template(
         'dashboard.html',
         courses=courses,
-        progress_percent=progress_percent,
+        purchased_course_ids=purchased_course_ids,
+        progress_percent=0,
         user_name=session.get('user_name'),
         role=role
     )
-
 
 
 # ---------------- ALL COURSES ----------------
